@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#920D32">
+    <meta name="description" content="An interactive winter tree made of moving type.">
+    <title>A Christmas Tree in Text</title>
+  </head>
+  <body>
+    <canvas id="tree" aria-keyshortcuts="P" aria-label="Animated Christmas tree made of text. Drag the branches to shake the tree when no tool is selected. Click the star or press P to switch the lights. Choose a decoration tool to add tinsel or baubles. Drag baubles outside the tree to remove them."></canvas>
+    <div id="controls" role="group" aria-label="Tree controls" inert>
+      <div id="tools" role="group" aria-label="Decoration tools">
+        <button type="button" class="tool" id="tinsel-tool" aria-label="Tinsel tool" aria-keyshortcuts="T" aria-pressed="false" title="Tinsel (T)"><span aria-hidden="true">∿</span></button>
+        <button type="button" class="tool" id="bauble-tool" aria-label="Bauble tool" aria-keyshortcuts="O" aria-pressed="false" title="Bauble (O)"><span aria-hidden="true">◉</span></button>
+        <button type="button" class="tool" id="shake-tool" aria-label="Shake tree" title="Shake tree"><span aria-hidden="true">↔</span></button>
+      </div>
+      <div id="themes" role="group" aria-label="Colour themes"></div>
+      <div id="palette" role="group" aria-label="Decoration colours and replay">
+        <button type="button" class="swatch" aria-label="Tinsel accent 1" aria-keyshortcuts="1" aria-pressed="true" title="Tinsel accent 1 (1)"></button>
+        <button type="button" class="swatch" aria-label="Tinsel accent 2" aria-keyshortcuts="2" aria-pressed="false" title="Tinsel accent 2 (2)"></button>
+        <button type="button" class="swatch" aria-label="Tinsel accent 3" aria-keyshortcuts="3" aria-pressed="false" title="Tinsel accent 3 (3)"></button>
+        <button type="button" id="replay" aria-label="Replay opening animation" aria-keyshortcuts="R" title="Replay (R)">↻</button>
+      </div>
+    </div>
+    <a class="instagram" href="https://www.instagram.com/thedesignely/" target="_blank" rel="noopener noreferrer">Instagram</a>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

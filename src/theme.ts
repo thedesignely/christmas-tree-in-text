@@ -1,11 +1,15 @@
 export const themes = [
   { name: 'Midnight Frost', background: '#081A50', tree: '#F0F5FF', accents: ['#779DFF', '#C4F8FF', '#FF91CB'] },
   { name: 'Acid Pink', background: '#F5A9D0', tree: '#73143F', accents: ['#FFEDF6', '#DFFF79', '#F04483'] },
-  { name: 'Digital Candy', background: '#1725B8', tree: '#FFB4E6', accents: ['#FFECFA', '#D9FF65', '#8D9FFF'] },
+  { name: 'Night Vision', background: '#000000', tree: '#70ef88', accents: ['#FFFFFF', '#BDBDBD', '#818181'], tinsel: ['#FF474F', '#FFFFFF', '#FFD63C'] },
   { name: 'Cyber Noir', background: '#1B1028', tree: '#C3A5FF', accents: ['#FF6DB9', '#D5FF81', '#FFF0FF'] },
   { name: 'Cherry Snow', background: '#920D32', tree: '#FFF1E8', accents: ['#FF9EBB', '#FFCB83', '#FDFDFD'] },
   { name: 'Frozen Lavender', background: '#DAD5F7', tree: '#5141A2', accents: ['#FFFFFF', '#F984BA', '#83B6F5'] },
 ];
+
+export function tinselColours(index: number) {
+  return themes[index].tinsel ?? themes[index].accents;
+}
 
 export const initialTheme = 4;
 export const transitionMs = 780;
@@ -82,11 +86,12 @@ export class ThemeControls {
   applyTheme(index: number) {
     this.themeIndex = index;
     const theme = themes[index];
+    document.documentElement.classList.toggle('night-vision', theme.background === '#000000');
     document.documentElement.style.setProperty('--background', theme.background);
     document.documentElement.style.setProperty('--foreground', theme.tree);
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.background);
     this.previews.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
-    this.colours.forEach((button, i) => button.style.setProperty('--ink', theme.accents[i]));
+    this.updateSwatches();
   }
 
   selectAccent(index: Accent) {
@@ -94,10 +99,16 @@ export class ThemeControls {
     this.colours.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
   }
 
+  private updateSwatches() {
+    const colours = this.tool === 'bauble' ? themes[this.themeIndex].accents : tinselColours(this.themeIndex);
+    this.colours.forEach((button, i) => button.style.setProperty('--ink', colours[i]));
+  }
+
   toggleTool(tool: Tool) { this.selectTool(this.tool === tool ? 'shake' : tool); }
 
   selectTool(tool: Tool) {
     this.tool = tool;
+    this.updateSwatches();
     this.tools.tinsel.setAttribute('aria-pressed', String(tool === 'tinsel'));
     this.tools.bauble.setAttribute('aria-pressed', String(tool === 'bauble'));
   }

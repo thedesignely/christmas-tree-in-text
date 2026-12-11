@@ -1,8 +1,10 @@
 import { foliage, noise, sceneHeight, sceneWidth, smooth, TreeFlow, type Capsule, type Circle } from './flow';
 import { clamp, distanceToSegment, Strand, type Point } from './physics';
-import { blend, css, initialTheme, rgb, ThemeControls, themes, transitionMs, type Accent, type RGB } from './theme';
+import { blend, css, initialTheme, rgb, ThemeControls, themes, tinselColours, transitionMs, type Accent, type RGB } from './theme';
 import { Bauble, baubleSizes } from './bauble';
 import { PowerWave, TreeShake, stepShed, type ShedGlyph } from './effects';
+import { bindHandTracking } from './hand-tracking';
+import { TreeMagic, goldLight } from './tree-magic';
 import './style.css';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#tree')!;
@@ -53,6 +55,8 @@ const baubles: Bauble[] = [];
 const detached: ShedGlyph[] = [];
 const shake = new TreeShake();
 const power = new PowerWave();
+const magic = new TreeMagic();
+let highlight: Bauble | Tinsel | undefined;
 const treeShift = (y: number) => shake.offset(y);
 const branchSurface = (point: Point) => flow.surfaceNear(point);
 let lastShed = -Infinity;
@@ -69,6 +73,7 @@ let scene = { x: 0, y: 0, scale: 1, pixelRatio: 1, clientWidth: 1, clientHeight:
 let themeChangedAt = -Infinity;
 let themeIndex = initialTheme;
 let fromAccents = themes[initialTheme].accents.map(rgb);
+let fromTinsel = tinselColours(initialTheme).map(rgb);
 let fromTree = rgb(themes[initialTheme].tree);
 
 function transitionAmount(now: number) {
@@ -80,6 +85,11 @@ function accentInks(now: number) {
   return themes[themeIndex].accents.map((ink, i) => blend(fromAccents[i], rgb(ink), t));
 }
 
+function tinselInks(now: number) {
+  const t = transitionAmount(now);
+  return tinselColours(themeIndex).map((ink, i) => blend(fromTinsel[i], rgb(ink), t));
+}
+
 function treeInk(now: number): RGB {
   return blend(fromTree, rgb(themes[themeIndex].tree), transitionAmount(now));
 }
@@ -88,6 +98,7 @@ function applyTheme(index: number) {
   if (index === themeIndex || !ready) return;
   const now = performance.now();
   fromAccents = accentInks(now);
+  fromTinsel = tinselInks(now);
   fromTree = treeInk(now);
   themeIndex = index;
   themeChangedAt = reducedMotion.matches ? -Infinity : now;
@@ -101,6 +112,9 @@ function replay() {
   ready = false;
   controls.reveal(false);
   flow.reset();
+  magic.reset();
+  highlight = undefined;
+  shake.guide();
   detached.length = 0;
   layoutFrames = 1;
   paintedAt = -Infinity;
@@ -130,9 +144,12 @@ function resize() {
   canvas.width = Math.round(clientWidth * pixelRatio);
   canvas.height = Math.round(clientHeight * pixelRatio);
   const compact = clientHeight < 500;
-  const reserved = compact ? 67 : 91;
-  const scale = Math.min((clientWidth - 10) / 770, (clientHeight - reserved) / 756);
-  const pad = (clientHeight - reserved - 756 * scale) * .46;
+  const recording = document.documentElement.classList.contains('recording');
+  const vertical = recording && clientWidth / clientHeight <= .75;
+  const headroom = vertical ? Math.min(clientWidth * .38, clientHeight * .205, 188) * 4 / 3 + 53 : 0;
+  const reserved = recording ? 20 : compact ? 67 : 91;
+  const scale = Math.min((clientWidth - 10) / 770, (clientHeight - reserved - headroom) / 756);
+  const pad = headroom + (clientHeight - reserved - headroom - 756 * scale) * .46;
   scene = {
     x: (clientWidth - sceneWidth * scale) / 2,
     y: Math.max(4, pad),
@@ -153,7 +170,7 @@ function setSceneTransform() {
   ctx.textAlign = 'center';
 }
 
-function inScene(event: PointerEvent, raw = false) {
+function inScene(event: { clientX: number; clientY: number }, raw = false) {
   const y = (event.clientY - scene.y) / scene.scale;
   return { x: (event.clientX - scene.x) / scene.scale - (raw ? 0 : treeShift(y)), y };
 }
@@ -162,9 +179,9 @@ function onTree({ x, y }: Point) {
   return foliage(x, y) >= 0 || foliage(x, y - 7) >= 0 || foliage(x, y + 7) >= 0;
 }
 
-function hitTinsel(point: Point) {
+function hitTinsel(point: Point, extra = 0) {
   let match: { strand: Tinsel; index: number } | undefined;
-  let distance = Math.max(ribbonRadius + 2, 10 / scene.scale);
+  let distance = Math.max(ribbonRadius + 2, 10 / scene.scale) + extra;
   for (const strand of strands) {
     for (const [index, bead] of strand.rope.points.entries()) {
       const gap = Math.hypot(point.x - bead.x, point.y - bead.y);
@@ -222,10 +239,10 @@ function baubleFits(bauble: Bauble, center: Point, anchor: Point) {
   return true;
 }
 
-function hitBauble(point: Point) {
+function hitBauble(point: Point, extra = 0) {
   for (let i = baubles.length - 1; i >= 0; i--) {
     const bauble = baubles[i];
-    if (close(point, bauble.center, bauble.radius + 7) || close(point, bauble.anchor, 9)) return bauble;
+    if (close(point, bauble.center, bauble.radius + 7 + extra) || close(point, bauble.anchor, 9 + extra)) return bauble;
   }
 }
 
@@ -252,7 +269,7 @@ function updateGesture(point: Point) {
     return;
   }
   if (gesture.kind === 'place') {
-    gesture.moved ||= !close(gesture.at, point, Math.max(10, 8 / scene.scale));
+    if (gesture.id >= 0) gesture.moved ||= !close(gesture.at, point, Math.max(10, 8 / scene.scale));
     return;
   }
   if (gesture.kind === 'bauble') {
@@ -301,7 +318,7 @@ function finishGesture(cancelled: boolean) {
   if (!gesture) return;
   const done = gesture;
   gesture = undefined;
-  if (canvas.hasPointerCapture(done.id)) canvas.releasePointerCapture(done.id);
+  if (done.id >= 0 && canvas.hasPointerCapture(done.id)) canvas.releasePointerCapture(done.id);
   if (done.kind === 'shake') {
     shake.release();
   } else if (done.kind === 'move') {
@@ -323,7 +340,15 @@ function finishGesture(cancelled: boolean) {
     }
   } else if (!cancelled && !done.moved) {
     const bauble = new Bauble(done.at, nextSize, done.accent);
-    if (baubleFits(bauble, bauble.center, bauble.anchor)) {
+    const offsets = done.id < 0 ? [0, 12, 24, 36] : [0];
+    const placement = offsets.flatMap(radius => radius === 0 ? [done.at] :
+      Array.from({ length: 8 }, (_, i) => {
+        const angle = i * Math.PI / 4;
+        return { x: done.at.x + Math.cos(angle) * radius, y: done.at.y + Math.sin(angle) * radius };
+      }),
+    ).find(point => onTree(point) && baubleFits(bauble, point, { x: point.x, y: point.y - bauble.length }));
+    if (placement) {
+      bauble.hold(placement);
       baubles.push(bauble);
       if (!reducedMotion.matches) bauble.release(0);
       nextSize = (nextSize + 1) % baubleSizes.length;
@@ -333,6 +358,257 @@ function finishGesture(cancelled: boolean) {
   canvas.style.cursor = 'crosshair';
 }
 
+function beginDecoration(id: number, position: Point, extra = 0, preferred?: Bauble | Tinsel) {
+  if (!ready || gesture) return false;
+  const bauble = preferred instanceof Bauble ? preferred : preferred ? undefined : hitBauble(position, extra);
+  let hit = bauble ? undefined : hitTinsel(position, extra);
+  if (preferred && !(preferred instanceof Bauble)) {
+    const beads = preferred.rope.points;
+    let index = 0;
+    beads.forEach((point, i) => {
+      if (Math.hypot(point.x - position.x, point.y - position.y) < Math.hypot(beads[index].x - position.x, beads[index].y - position.y)) index = i;
+    });
+    hit = { strand: preferred, index };
+  }
+  if (bauble) {
+    const center = bauble.center;
+    gesture = {
+      id, kind: 'bauble', bauble, original: center, previous: center, impulse: 0,
+      offset: { x: center.x - position.x, y: center.y - position.y },
+    };
+    return true;
+  } else if (hit) {
+    const bead = hit.strand.rope.points[hit.index];
+    gesture = {
+      id, kind: 'move', ...hit, accepted: { x: bead.x, y: bead.y },
+      offset: { x: bead.x - position.x, y: bead.y - position.y },
+    };
+    return true;
+  }
+  return false;
+}
+
+function beginTool(id: number, point: Point, tool = controls.tool) {
+  if (!onTree(point) && !(id < 0 && tool === 'bauble' && nearTree(point, 24))) return false;
+  const accent = id < 0 ? Math.floor(Math.random() * themes[themeIndex].accents.length) as Accent : controls.accentIndex;
+  if (tool === 'bauble') {
+    gesture = { id, kind: 'place', at: point, moved: false, accent };
+    return true;
+  }
+  if (tool === 'tinsel' && clearOfTinsel(point) && clearOfBaubles(point, ribbonRadius + 2)) {
+    gesture = { id, kind: 'draw', path: [point], accent };
+    return true;
+  }
+  return false;
+}
+
+function nearTree(point: Point, distance = 24) {
+  return onTree(point) || onTree({ x: point.x - distance, y: point.y }) ||
+    onTree({ x: point.x + distance, y: point.y });
+}
+
+function brushAcross(point: Point, motion: Point, intensity: number, palm = false) {
+  if (reducedMotion.matches || !nearTree(point, palm ? 42 : 24)) return;
+  if (Math.hypot(motion.x, motion.y) < .65) return;
+  const direction = Math.sign(point.x - 451) || 1;
+  const delta = motion.x + direction * Math.abs(motion.y) * .38;
+  shake.brush(point.y, delta * intensity, palm);
+}
+
+const handId = -1;
+let lastHand: Point | undefined;
+let nextHandShake = 0;
+let pointCandidate: Bauble | Tinsel | undefined;
+let pointSince = 0;
+let pointDragging = false;
+let handRemapped = false;
+let lastMouse: Point | undefined;
+let handButton: HTMLButtonElement | undefined;
+
+function setHandButton(button?: HTMLButtonElement) {
+  if (handButton === button) return;
+  handButton?.classList.remove('hand-target');
+  button?.classList.add('hand-target');
+  handButton = button;
+}
+
+function toolbarButtonAt(point: Point) {
+  const x = point.x * window.innerWidth;
+  const y = point.y * window.innerHeight;
+  const hit = document.elementFromPoint(x, y)?.closest<HTMLButtonElement>(
+    '#tinsel-tool, #bauble-tool, #palette .swatch',
+  );
+  if (hit?.closest('#controls.ready')) return hit;
+  // Keep a small tolerance for the fingertip movement when closing a pinch.
+  const box = handButton?.getBoundingClientRect();
+  if (box && x >= box.left - 8 && x <= box.right + 8 && y >= box.top - 8 && y <= box.bottom + 8) return handButton;
+}
+
+function handScene(point: Point, raw = false) {
+  return inScene({ clientX: point.x * window.innerWidth, clientY: point.y * window.innerHeight }, raw);
+}
+
+function selectableNear(point: Point) {
+  const reach = clamp(31 / scene.scale, 37, 78);
+  let best = reach;
+  let target: Bauble | Tinsel | undefined;
+  for (const bauble of baubles) {
+    const center = bauble.center;
+    const distance = Math.max(0, Math.hypot(center.x - point.x, center.y - point.y) - bauble.radius * .45);
+    if (distance < best) { target = bauble; best = distance; }
+  }
+  for (const strand of strands) for (const bead of strand.rope.points) {
+    const distance = Math.max(0, Math.hypot(bead.x - point.x, bead.y - point.y) - ribbonRadius * .45);
+    if (distance < best) { target = strand; best = distance; }
+  }
+  return target;
+}
+
+let highlightUntil = 0;
+let guideDirection = 1;
+let handEffect: 'Magic lights' | 'Change theme' | 'Release' | undefined;
+let handEffectUntil = 0;
+
+bindHandTracking({
+  sample(sample) {
+    const now = performance.now();
+    const raw = handScene(sample.cursor, true);
+    const movement = lastHand ? { x: raw.x - lastHand.x, y: raw.y - lastHand.y } : { x: 0, y: 0 };
+    lastHand = raw;
+    if (!ready) return '';
+    const point = handScene(sample.cursor);
+    if (pointDragging && gesture?.id === handId && sample.pose !== 'point') {
+      finishGesture(gesture.kind === 'bauble' && !onTree(gesture.bauble.center));
+      pointDragging = false;
+      pointCandidate = undefined;
+      if (!sample.event && !sample.change) return 'Release';
+    }
+    const toolbarTarget = !gesture && !magic.compressed && (sample.pose === 'point' || sample.change === 'close')
+      ? toolbarButtonAt(sample.cursor) : undefined;
+    setHandButton(toolbarTarget);
+    if (toolbarTarget || sample.pose !== 'point') pointCandidate = undefined;
+    if (toolbarTarget) {
+      highlight = undefined;
+      shake.guide();
+      if (sample.change === 'close') {
+        toolbarTarget.click();
+        return 'Grab';
+      }
+      return 'Point';
+    }
+    if (sample.change === 'close' && !gesture && !magic.compressed) {
+      const target = now < highlightUntil ? highlight : undefined;
+      const directHit = target instanceof Bauble
+        ? close(point, target.center, target.radius + 14) || close(point, target.anchor, 15)
+        : target?.rope.points.some(bead => close(bead, point, ribbonRadius + 10));
+      highlight = undefined;
+      shake.guide();
+      if (target && (sample.side !== 'Right' || directHit) && beginDecoration(handId, point, 0, target)) return 'Grab';
+      beginTool(handId, point, sample.side === 'Left' ? 'tinsel' : sample.side === 'Right' ? 'bauble' : controls.tool);
+    }
+    if (gesture?.id === handId) {
+      if (handRemapped) {
+        if (gesture.kind === 'move' || gesture.kind === 'bauble') {
+          const held = gesture.kind === 'move' ? gesture.accepted : gesture.bauble.center;
+          gesture.offset = { x: held.x - point.x, y: held.y - point.y };
+        }
+        handRemapped = false;
+      }
+      if (sample.change === 'open') {
+        finishGesture(false);
+        handEffect = 'Release';
+        handEffectUntil = now + 490;
+        return 'Release';
+      }
+      updateGesture(point);
+      return 'Grab';
+    }
+    handRemapped = false;
+    if (gesture) return '';
+    if (sample.event === 'compress') {
+      highlight = undefined;
+      shake.guide();
+      if (!reducedMotion.matches) magic.compress(now, flow.snapshot(now));
+      return 'Compress';
+    }
+    if (sample.event === 'reveal') {
+      magic.reveal(now);
+      handEffect = 'Release';
+      handEffectUntil = now + 900;
+      return 'Release';
+    }
+    if (sample.pose === 'fist') return 'Compress';
+    if (sample.pinch) return 'Grab';
+    if (sample.event === 'theme') {
+      applyTheme((themeIndex + 1) % themes.length);
+      handEffect = 'Change theme';
+      handEffectUntil = now + 900;
+    } else if (sample.event === 'lights') {
+      if (reducedMotion.matches) power.lightUp(now);
+      else magic.cast(now, 1);
+      handEffect = 'Magic lights';
+      handEffectUntil = now + 2100;
+    }
+    if (sample.pose === 'point') {
+      const margin = Math.min(11, 5 / scene.scale);
+      const candidate = hitBauble(point, margin) ?? hitTinsel(point, margin)?.strand;
+      if (pointCandidate !== candidate) {
+        pointCandidate = candidate;
+        pointSince = now;
+      }
+      if (candidate && now - pointSince > 125 && beginDecoration(handId, point, 0, candidate)) {
+        pointDragging = true;
+        highlight = candidate;
+        shake.guide();
+        return 'Grab';
+      }
+      highlight = selectableNear(point);
+      highlightUntil = now + 185;
+      if (!reducedMotion.matches && nearTree(point, 38)) {
+        if (Math.abs(point.x - 451) > 9) guideDirection = point.x < 451 ? 1 : -1;
+        shake.guide(point.y, guideDirection * (18 + Math.min(9, Math.hypot(movement.x, movement.y) * .25)));
+      } else shake.guide();
+    } else {
+      if (now >= highlightUntil) highlight = undefined;
+      shake.guide();
+    }
+    if (sample.palm) {
+      const palm = handScene(sample.palm.center);
+      const motion = {
+        x: sample.palm.motion.x * window.innerWidth / scene.scale,
+        y: sample.palm.motion.y * window.innerHeight / scene.scale,
+      };
+      if (!reducedMotion.matches && now >= nextHandShake && nearTree(palm, 48) && Math.hypot(motion.x, motion.y) > 20) {
+        shake.kick(Math.sign(motion.x) || (palm.x < 451 ? 1 : -1));
+        nextHandShake = now + 720;
+      }
+      brushAcross(palm, motion, 3.1, true);
+    }
+    if (handEffect && now < handEffectUntil) return handEffect;
+    if (sample.pose === 'peace') return 'Change theme';
+    if (sample.pose === 'palm') return 'Push';
+    return sample.pose === 'point' ? 'Point' : '';
+  },
+  recordingChanged() {
+    setHandButton();
+    lastHand = undefined;
+    handRemapped = true;
+    resize();
+  },
+  remapped() { setHandButton(); lastHand = undefined; handRemapped = true; highlight = undefined; shake.guide(); },
+  lost() {
+    setHandButton();
+    pointDragging = false;
+    pointCandidate = undefined;
+    handRemapped = false;
+    lastHand = undefined;
+    highlight = undefined;
+    shake.guide();
+    magic.reveal(performance.now());
+    if (gesture?.id === handId) finishGesture(true);
+  },
+});
+
 canvas.addEventListener('pointerdown', event => {
   if (!ready || gesture || event.button !== 0) return;
   const position = inScene(event);
@@ -341,27 +617,9 @@ canvas.addEventListener('pointerdown', event => {
     event.preventDefault();
     return;
   }
-  const bauble = hitBauble(position);
-  const hit = bauble ? undefined : hitTinsel(position);
-  if (bauble) {
-    const center = bauble.center;
-    gesture = {
-      id: event.pointerId, kind: 'bauble', bauble, original: center, previous: center, impulse: 0,
-      offset: { x: center.x - position.x, y: center.y - position.y },
-    };
+  if (beginDecoration(event.pointerId, position)) {
     canvas.style.cursor = 'grabbing';
-  } else if (hit) {
-    const bead = hit.strand.rope.points[hit.index];
-    gesture = {
-      id: event.pointerId, kind: 'move', ...hit, accepted: { x: bead.x, y: bead.y },
-      offset: { x: bead.x - position.x, y: bead.y - position.y },
-    };
-    canvas.style.cursor = 'grabbing';
-  } else if (controls.tool === 'bauble' && onTree(position)) {
-    gesture = { id: event.pointerId, kind: 'place', at: position, moved: false, accent: controls.accentIndex };
-    canvas.style.cursor = 'crosshair';
-  } else if (controls.tool === 'tinsel' && onTree(position) && clearOfTinsel(position) && clearOfBaubles(position, ribbonRadius + 2)) {
-    gesture = { id: event.pointerId, kind: 'draw', path: [position], accent: controls.accentIndex };
+  } else if (beginTool(event.pointerId, position)) {
     canvas.style.cursor = 'crosshair';
   } else if (controls.tool === 'shake' && onTree(position)) {
     shake.grab();
@@ -380,6 +638,11 @@ canvas.addEventListener('pointermove', event => {
     updateGesture(inScene(event, gesture.kind === 'shake'));
   } else {
     const point = inScene(event);
+    const raw = inScene(event, true);
+    if (event.pointerType === 'mouse' && lastMouse) {
+      brushAcross(point, { x: raw.x - lastMouse.x, y: raw.y - lastMouse.y }, .62);
+    }
+    lastMouse = event.pointerType === 'mouse' ? raw : undefined;
     canvas.style.cursor = onStar(point) ? 'pointer' : hitBauble(point) || hitTinsel(point) ? 'grab'
       : onTree(point) ? (controls.tool === 'shake' ? 'grab' : 'crosshair') : '';
   }
@@ -389,6 +652,7 @@ canvas.addEventListener('pointerup', event => {
   updateGesture(inScene(event));
   finishGesture(false);
 });
+canvas.addEventListener('pointerleave', () => { lastMouse = undefined; });
 canvas.addEventListener('pointercancel', event => { if (gesture?.id === event.pointerId) finishGesture(true); });
 canvas.addEventListener('lostpointercapture', event => { if (gesture?.id === event.pointerId) finishGesture(true); });
 
@@ -488,9 +752,10 @@ for (let ray = 0; ray < 8; ray++) {
   }
 }
 
-function drawStar(age: number, time: number, now: number, colour: string, spark: string) {
-  if (age < 1.94) return;
-  const flash = power.flash(now);
+function drawStar(age: number, time: number, now: number, colour: string, spark: string, visible: number) {
+  if (age < 1.94 || visible <= 0) return;
+  const spell = magic.light(starCenter.y, now);
+  const flash = Math.max(power.flash(now), spell.pulse);
   const level = power.sample(starCenter.y, now).level;
   ctx.fillStyle = flash > .16 ? spark : colour;
   ctx.shadowColor = colour;
@@ -506,7 +771,7 @@ function drawStar(age: number, time: number, now: number, colour: string, spark:
     const radius = 1 + flash * .14;
     const py = starCenter.y + (y - starCenter.y) * radius + Math.sin(angle) * distance;
     const px = starCenter.x + (x - starCenter.x) * radius + Math.cos(angle) * distance + treeShift(y);
-    ctx.globalAlpha = progress * Math.min(1, .87 + .13 * Math.cos(time * 1.4 + seed * 2) + flash);
+    ctx.globalAlpha = visible * progress * Math.min(1, .87 + .13 * Math.cos(time * 1.4 + seed * 2) + flash);
     ctx.fillText(glyph, px, py);
   });
   ctx.globalAlpha = 1;
@@ -550,11 +815,11 @@ function ribbonPoint(previous: Point, current: Point, next: Point, lane: number)
   };
 }
 
-function drawTinsel(age: number, time: number, now: number, inks: string[]) {
-  const reveal = smooth(2.15, 2.53, age);
+function drawTinsel(age: number, time: number, now: number, inks: string[], visible: number) {
+  const reveal = smooth(2.15, 2.53, age) * visible;
   if (reveal <= 0) return;
   const painted = new Map<number, Point[]>();
-  const drawPath = (points: Point[], accent: Accent) => {
+  const drawPath = (points: Point[], accent: Accent, selected = false) => {
     const ink = inks[accent];
     const glow = inks[(accent + 1) % 3];
     ctx.fillStyle = ink;
@@ -579,9 +844,9 @@ function drawTinsel(age: number, time: number, now: number, inks: string[]) {
         const texture = noise(index, lane + 5);
         const { level, pulse } = power.sample(leadDepth, now, index / Math.max(1, points.length - 1));
         const charge = pulse * (lane ? .64 : 1);
-        ctx.fillStyle = charge > .25 ? glow : ink;
-        ctx.shadowColor = charge > .25 ? glow : ink;
-        ctx.shadowBlur = (lane ? charge * 4 : 3.2 + level * 2 + charge * 7) * scene.scale * scene.pixelRatio;
+        ctx.fillStyle = selected && lane === 0 ? goldLight : charge > .25 ? glow : ink;
+        ctx.shadowColor = selected ? goldLight : charge > .25 ? glow : ink;
+        ctx.shadowBlur = (lane ? charge * 4 : 3.2 + level * 2 + charge * 7 + (selected ? 8 : 0)) * scene.scale * scene.pixelRatio;
         ctx.globalAlpha = reveal * Math.min(1, (lane ? .61 + shimmer * .23 + texture * .13 : .86 + shimmer * .14) + charge + level * .1);
         const stitch = tinselType[lane + 1];
         ctx.fillText(stitch[index % stitch.length], point.x, point.y);
@@ -592,7 +857,7 @@ function drawTinsel(age: number, time: number, now: number, inks: string[]) {
       });
     }
   };
-  strands.forEach(({ rope, accent }) => drawPath(rope.points, accent));
+  strands.forEach(strand => drawPath(strand.rope.points, strand.accent, highlight === strand));
   if (gesture?.kind === 'draw') drawPath(gesture.path, gesture.accent);
   ctx.shadowBlur = 0;
   ctx.globalAlpha = 1;
@@ -628,14 +893,29 @@ function render(now: number, age: number) {
   const time = reducedMotion.matches ? 0 : Math.max(0, age - openingDuration / 1000);
   const accents = accentInks(now).map(css);
   drawSnow(age, time, css(treeInk(now)));
-  flow.draw(ctx, time, now, accents[1], age, { shift: treeShift, power: y => power.sample(y, now) });
-  drawTinsel(age, time, now, accents);
-  const reveal = smooth(2.15, 2.53, age);
+  const visible = 1 - magic.weight(now);
+  const background = rgb(themes[themeIndex].background);
+  const lightBackground = background[0] * .21 + background[1] * .72 + background[2] * .07 > 145;
+  magic.drawSpiral(ctx, now, treeShift, false, lightBackground);
+  if (visible > 0) flow.draw(ctx, time, now, accents[1], age, {
+    shift: treeShift,
+    power: y => {
+      const natural = power.sample(y, now);
+      const spell = magic.light(y, now);
+      return { level: Math.max(natural.level, spell.level), pulse: Math.max(natural.pulse, spell.pulse) };
+    },
+  }, visible);
+  magic.drawGlyphs(ctx, now, treeShift);
+  drawTinsel(age, time, now, tinselInks(now).map(css), visible);
+  const reveal = smooth(2.15, 2.53, age) * visible;
   if (reveal > 0) baubles.forEach(bauble => {
     const light = power.sample(bauble.center.y, now);
-    bauble.draw(ctx, accents[bauble.accent], accents[(bauble.accent + 1) % 3], reveal,
-      Math.min(1, light.level * .46 + light.pulse), treeShift);
+    const spell = magic.light(bauble.center.y, now);
+    const selected = highlight === bauble;
+    bauble.draw(ctx, accents[bauble.accent], selected ? goldLight : accents[(bauble.accent + 1) % 3], reveal,
+      Math.min(1, Math.max(light.level * .46 + light.pulse, spell.level * .4 + spell.pulse, selected ? .64 : 0)), treeShift);
   });
+  magic.drawSpiral(ctx, now, treeShift, true, lightBackground);
   ctx.font = 'bold 9.5px "Courier New", monospace';
   detached.forEach(bead => {
     ctx.globalAlpha = 1 - smooth(.4, 2.05, bead.age);
@@ -643,12 +923,13 @@ function render(now: number, age: number) {
     ctx.fillText(bead.glyph, bead.x, bead.y);
   });
   ctx.globalAlpha = 1;
-  drawStar(age, time, now, accents[1], accents[2]);
+  drawStar(age, time, now, accents[1], accents[2], visible);
 }
 
 function frame(now: number) {
   const dt = Math.min((now - (lastFrame ?? now)) / 1000, .05);
   lastFrame = now;
+  magic.step(now, () => power.lightUp(now));
   const age = Math.max(0, (now - openedAt) / 1000);
   if (!ready && now - openedAt >= openingDuration) {
     ready = true;
@@ -657,7 +938,7 @@ function frame(now: number) {
   accumulator += dt;
   while (accumulator >= 1 / 60) {
     shake.step(1 / 60);
-    if (ready) {
+    if (ready && magic.weight(now) < .05) {
       if (strands.length) stepTinsel();
       if (!reducedMotion.matches && Math.abs(shake.velocity) > 142 && now - lastShed > 57 && detached.length < 180) {
         lastShed = now;

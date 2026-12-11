@@ -8,12 +8,14 @@
     <title>A Christmas Tree in Text</title>
   </head>
   <body>
+    <video id="hand-video" aria-hidden="true" muted playsinline></video>
     <canvas id="tree" aria-keyshortcuts="P" aria-label="Animated Christmas tree made of text. Drag the branches to shake the tree when no tool is selected. Click the star or press P to switch the lights. Choose a decoration tool to add tinsel or baubles. Drag baubles outside the tree to remove them."></canvas>
     <div id="controls" role="group" aria-label="Tree controls" inert>
       <div id="tools" role="group" aria-label="Decoration tools">
         <button type="button" class="tool" id="tinsel-tool" aria-label="Tinsel tool" aria-keyshortcuts="T" aria-pressed="false" title="Tinsel (T)"><span aria-hidden="true">∿</span></button>
         <button type="button" class="tool" id="bauble-tool" aria-label="Bauble tool" aria-keyshortcuts="O" aria-pressed="false" title="Bauble (O)"><span aria-hidden="true">◉</span></button>
         <button type="button" class="tool" id="shake-tool" aria-label="Shake tree" title="Shake tree"><span aria-hidden="true">↔</span></button>
+        <button type="button" class="tool" id="hand-tool" aria-label="Hand tracking" aria-pressed="false" title="Enable hand tracking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11 4a1.5 1.5 0 0 1 3 0v7-5.5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0V15a6.5 6.5 0 0 1-6.5 6.5h-1.3c-2.6 0-4.4-1.2-5.8-3.1l-2.8-4a1.5 1.5 0 0 1 2.3-1.9L8 15"/></svg></button>
       </div>
       <div id="themes" role="group" aria-label="Colour themes"></div>
       <div id="palette" role="group" aria-label="Decoration colours and replay">
@@ -24,6 +26,24 @@
       </div>
     </div>
     <a class="instagram" href="https://www.instagram.com/thedesignely/" target="_blank" rel="noopener noreferrer">Instagram</a>
+    <aside id="hand-panel" aria-label="Hand tracking" hidden>
+      <div class="hand-caption">
+        <span id="hand-status" role="status"></span>
+        <output id="hand-gesture" aria-label="Detected gesture" aria-live="off" hidden></output>
+      </div>
+      <div id="hand-view-controls" hidden>
+        <label>Camera
+          <select id="hand-view">
+            <option value="hidden">Hidden</option>
+            <option value="pip" selected>Portrait preview</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="hand-skeleton-toggle" checked> Skeleton</label>
+        <label><input type="checkbox" id="hand-feedback-toggle" checked> Gesture label</label>
+      </div>
+    </aside>
+    <canvas id="hand-landmarks" aria-hidden="true" hidden></canvas>
+    <div id="hand-cursor" aria-hidden="true" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

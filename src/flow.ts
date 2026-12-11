@@ -295,7 +295,23 @@ export class TreeFlow {
     });
   }
 
-  draw(context: CanvasRenderingContext2D, time: number, now: number, twinkle: string, opening: number, effects: DisplayEffects) {
+  snapshot(now: number) {
+    const glyphs: Array<Point & { glyph: string; colour: string }> = [];
+    this.lines.forEach((runs, row) => {
+      const y = this.rows[row].y;
+      const colours = this.rowColours(row, now).map(css);
+      for (const run of runs) {
+        for (let i = 0; i < run.text.length; i++) {
+          const x = run.x + i * this.advance;
+          const shade = this.shades[row][clamp(Math.round((x - 80) / 10), 0, 75)];
+          glyphs.push({ x, y, glyph: run.text[i], colour: colours[shade] });
+        }
+      }
+    });
+    return glyphs;
+  }
+
+  draw(context: CanvasRenderingContext2D, time: number, now: number, twinkle: string, opening: number, effects: DisplayEffects, opacity = 1) {
     context.save();
     context.font = font;
     context.textAlign = 'left';
@@ -339,14 +355,14 @@ export class TreeFlow {
           const light = .61 + noise(lane, row + 29) * .33;
           const litLane = noise(lane, row) < power.pulse * .85 + power.level * .19;
           const glow = litLane ? power.level * .12 + power.pulse * .43 : 0;
-          const opacity = run.opacity * Math.min(1, light + highlight * .39 + power.level * .13 + glow);
+          const inkOpacity = opacity * run.opacity * Math.min(1, light + highlight * .39 + power.level * .13 + glow);
           const accent = glint || litLane;
           if (accent) context.fillStyle = twinkle;
           if (glow > .23) {
             context.shadowColor = twinkle;
             context.shadowBlur = 3.8;
           }
-          context.globalAlpha = opacity;
+          context.globalAlpha = inkOpacity;
           if (holes?.size) {
             for (let i = 0; i < count; i++) {
               const at = x + i * this.advance;
@@ -355,7 +371,7 @@ export class TreeFlow {
               const fade = missing ? smooth(missing.start, missing.finish, now) : 1;
               if (missing && fade >= 1) holes.delete(cell);
               if (fade > .01) {
-                context.globalAlpha = opacity * fade;
+                context.globalAlpha = inkOpacity * fade;
                 context.fillText(chars[i], at + shift, y);
               }
             }

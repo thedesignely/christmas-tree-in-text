@@ -15,6 +15,14 @@ export class TreeShake {
   private target = 0;
   private held = false;
   private kickDirection = 1;
+  private brushHeight = 450;
+  private brushOffset = 0;
+  private brushSpeed = 0;
+  private wakeHeight = 0;
+  private wakeStrength = 0;
+  private guideY = 0;
+  private guideTarget = 0;
+  private guideOffset = 0;
   acceleration = 0;
   velocity = 0;
 
@@ -22,16 +30,36 @@ export class TreeShake {
   pull(distance: number) { this.target = clamp(distance * .77, -112, 112); }
   release() { this.held = false; this.target = 0; }
 
-  kick() {
+  kick(direction = this.kickDirection) {
     this.release();
-    this.speed = 385 * this.kickDirection;
+    this.speed = 385 * direction;
     this.kickDirection *= -1;
+  }
+
+  brush(y: number, delta: number, palm = false) {
+    this.brushHeight += (y - this.brushHeight) * (Math.abs(this.brushOffset) < .2 ? 1 : .3);
+    const motion = clamp(delta, -56, 56);
+    const limit = palm ? 245 : 125;
+    this.brushSpeed = clamp(this.brushSpeed + motion * 4, -limit, limit);
+    this.brushOffset = clamp(this.brushOffset + motion * (palm ? .19 : .1), -limit / 9, limit / 9);
+    if (palm && Math.abs(motion) > 6 && Math.abs(this.wakeStrength) < 4) {
+      this.wakeHeight = y;
+      this.wakeStrength = motion * .34;
+    }
+  }
+
+  guide(y?: number, force = 0) {
+    if (y !== undefined) this.guideY += (y - this.guideY) * (Math.abs(this.guideOffset) < .3 ? 1 : .38);
+    this.guideTarget = force;
   }
 
   offset(y: number) {
     const height = clamp((749 - y) / 643, 0, 1.08);
     const top = height ** 2.65;
-    return this.bend * top + this.lower * (height - top);
+    const local = this.brushOffset * Math.exp(-(((y - this.brushHeight) / 145) ** 2)) * Math.min(1, height * 4);
+    const wake = this.wakeStrength * Math.exp(-(((y - this.wakeHeight) / 73) ** 2)) * Math.min(1, height * 4);
+    const guide = this.guideOffset * Math.exp(-(((y - this.guideY) / 83) ** 2)) * Math.min(1, height * 4);
+    return this.bend * top + this.lower * (height - top) + local + wake + guide;
   }
 
   step(dt: number) {
@@ -41,10 +69,16 @@ export class TreeShake {
     this.speed = crown.velocity;
     this.lower = lower.position;
     this.lowerSpeed = lower.velocity;
-    this.acceleration = crown.acceleration;
+    this.guideOffset += (this.guideTarget - this.guideOffset) * (1 - Math.exp(-dt * 13));
+    this.wakeHeight += dt * 230;
+    this.wakeStrength *= Math.exp(-dt * 3.3);
+    const brush = spring(this.brushOffset, this.brushSpeed, 0, dt, 56, 13);
+    this.brushOffset = brush.position;
+    this.brushSpeed = brush.velocity;
+    this.acceleration = crown.acceleration + brush.acceleration * .62;
     this.velocity = crown.velocity;
     if (!this.held && Math.abs(this.bend) + Math.abs(this.lower) + Math.abs(this.speed) + Math.abs(this.lowerSpeed) < .02) {
-      this.bend = this.lower = this.speed = this.lowerSpeed = this.velocity = this.acceleration = 0;
+      this.bend = this.lower = this.speed = this.lowerSpeed = this.velocity = 0;
     }
   }
 }
@@ -75,6 +109,8 @@ export class PowerWave {
     this.wave = { start: immediate ? now - 1500 : now, on: this.on, previous };
     this.flashAt = immediate ? -Infinity : now;
   }
+
+  lightUp(now: number) { if (!this.on) this.toggle(now, true); }
 
   sample(y: number, now: number, along = 0): Light {
     const delay = delayFor(y) + along * 370;
